@@ -15,6 +15,16 @@ const BAND = {
 
 const SURFACES = ['terminal', 'desktop'] as const
 
+// Armazenamento persistente simulado ($.store), compartilhado pelo teste.
+function fakeStore(on: any, seed: Record<string, unknown> = {}) {
+  const data = new Map<string, unknown>(Object.entries(seed))
+  on('store.get', (_$: any, e: any) => ({ value: data.get(e.key) ?? null }))
+  on('store.set', (_$: any, e: any) => {
+    data.set(e.key, e.value)
+    return { value: undefined }
+  })
+}
+
 test('mostra aguardando antes da primeira resposta', async $ => {
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
@@ -24,6 +34,7 @@ test('mostra aguardando antes da primeira resposta', async $ => {
 })
 
 test('enterprise: barra em US$ a partir do spend_limit', async ($, on) => {
+  fakeStore(on)
   on('session.usage', () => ({ value: {
     startedAt: 0,
     context: {} as any,
@@ -41,6 +52,7 @@ test('enterprise: barra em US$ a partir do spend_limit', async ($, on) => {
 })
 
 test('pessoal: limite da sessão de 5h', async ($, on) => {
+  fakeStore(on)
   on('session.usage', () => ({ value: {
     startedAt: 0,
     context: {} as any,
@@ -81,6 +93,7 @@ test('pessoal: painel estreito encolhe a barra sem quebrar a linha', async ($, o
 })
 
 test('sem limites: mostra custo da conversa', async ($, on) => {
+  fakeStore(on)
   on('session.usage', () => ({ value: { startedAt: 0, context: {} as any, rateLimits: [], cost: { usd: 0.42 } } }) as any)
   on('turn.complete', () => ({ text: '' }) as any)
   await $.turn.complete({ answer: '',
@@ -91,6 +104,23 @@ test('sem limites: mostra custo da conversa', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /US\$ 0,42/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /12,5 mil tokens/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /não informa/ })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('sessão retomada: tokens guardados voltam, sem zerar', async ($, on) => {
+  fakeStore(on, { 'tokens:123': 45_600 })
+  on('session.usage', () => ({ value: {
+    startedAt: 123,
+    context: {} as any,
+    rateLimits: [],
+    cost: { usd: 2.21 },
+  } }) as any)
+  on('session.start', (_$: any, e: any) => e)
+  await $.session.start({ cwd: '/tmp' } as any)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Text', text: /45,6 mil tokens/ })).toBeDefined()
     await ui.unmount()
   }
 })

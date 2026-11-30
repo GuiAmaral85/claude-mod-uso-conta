@@ -71,12 +71,29 @@ async function refresh($: EngineInterface, requireData: boolean) {
   await update($, usage, (): Usage => ({ limits: u.rateLimits, costUsd }))
 }
 
+// A contagem de tokens fica no $.store (sobrevive a reabrir/retomar a sessão),
+// numa chave pelo início da sessão: estável numa sessão retomada, nova após /clear.
+async function tokensKey($: EngineInterface): Promise<string> {
+  return `tokens:${(await $.session.usage()).startedAt}`
+}
+
+async function savedTokens($: EngineInterface, key: string): Promise<number> {
+  const saved = Number((await $.store.get(key)) ?? 0)
+  return Number.isFinite(saved) ? saved : 0
+}
+
+async function loadTokens($: EngineInterface) {
+  const value = await savedTokens($, await tokensKey($))
+  await update($, tokens, n => Math.max(n ?? 0, value))
+}
+
 export const register: Register = (on, options) => {
   const spendCapUsd =
     typeof options.spendCapUsd === 'number' && options.spendCapUsd > 0 ? options.spendCapUsd : DEFAULT_SPEND_CAP_USD
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
+    await loadTokens($)
     await refresh($, true)
     return result
   })
@@ -92,7 +109,10 @@ export const register: Register = (on, options) => {
     const u = e.usage
     if (u) {
       const turnTokens = u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
-      await update($, tokens, n => (n ?? 0) + turnTokens)
+      const key = await tokensKey($)
+      const total = (await savedTokens($, key)) + turnTokens
+      await $.store.set(key, total)
+      await update($, tokens, () => total)
     }
     await refresh($, false)
     return result
